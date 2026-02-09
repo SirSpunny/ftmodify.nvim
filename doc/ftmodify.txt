@@ -1,0 +1,477 @@
+*ftmodify.txt*           Dynamic filetype modification based on context
+
+==============================================================================
+Table of Contents                                    *ftmodify* *ftmodify-toc*
+
+1. Introduction ................................ |ftmodify-introduction|
+2. Requirements ................................ |ftmodify-requirements|
+3. Installation ................................ |ftmodify-installation|
+4. Usage ....................................... |ftmodify-usage|
+5. Configuration ............................... |ftmodify-configuration|
+6. Built-in Conditions ......................... |ftmodify-conditions|
+7. Creating Custom Conditions .................. |ftmodify-custom-conditions|
+8. Creating Custom Rules ....................... |ftmodify-custom-rules|
+9. API Reference ............................... |ftmodify-api|
+10. Examples ................................... |ftmodify-examples|
+11. License .................................... |ftmodify-license|
+
+==============================================================================
+1. Introduction                                      *ftmodify-introduction*
+
+ftmodify.nvim is a Neovim plugin for dynamic filetype modification based on
+context and conditions.
+
+IMPORTANT: This plugin does NOT add custom filetypes to Neovim. It modifies
+filetypes that have already been detected by Neovim's filetype detection
+system.
+
+For adding custom filetypes, use Neovim's built-in |vim.filetype.add()|,
+which is more performant and the recommended approach for initial filetype
+detection.
+
+ftmodify is useful when file extensions alone aren't enough to determine the
+correct filetype, and you need context-aware refinement. For example:
+- Helm templates in YAML files (needs to check for Chart.yaml in parents)
+- Ansible playbooks (needs to verify ansible.cfg exists)
+- Django Python files (needs to find manage.py)
+
+==============================================================================
+2. Requirements                                      *ftmodify-requirements*
+
+- Neovim >= 0.9.0
+
+==============================================================================
+3. Installation                                      *ftmodify-installation*
+
+Using lazy.nvim: >lua
+    {
+        "your-username/ftmodify.nvim",
+        opts = {}
+    }
+<
+
+Using vim-plug: >vim
+    Plug 'your-username/ftmodify.nvim'
+<
+
+Then in your init.lua: >lua
+    require("ftmodify").setup()
+<
+
+==============================================================================
+4. Usage                                              *ftmodify-usage*
+
+Basic setup with default configuration: >lua
+    require("ftmodify").setup()
+<
+
+The default configuration includes rules for:
+- Helm templates and values files
+- Ansible playbooks
+
+Advanced configuration with custom rules: >lua
+    require("ftmodify").setup({
+        conditions = {
+            -- Add custom conditions (see |ftmodify-custom-conditions|)
+        },
+        rules = {
+            -- Add custom rules (see |ftmodify-custom-rules|)
+        },
+    })
+<
+
+==============================================================================
+5. Configuration                                    *ftmodify-configuration*
+
+The configuration table accepts two main keys:
+
+                                                *ftmodify-config-conditions*
+conditions~
+    Type: `table<string, function>`
+    
+    A table mapping condition names to condition functions. Each function
+    should accept an optional pattern parameter and return a boolean.
+    
+    Example: >lua
+        conditions = {
+            ["is_git_repo"] = function(pattern)
+                local git_dir = vim.fn.finddir('.git', '.;')
+                return git_dir ~= ''
+            end,
+        }
+<
+
+                                                     *ftmodify-config-rules*
+rules~
+    Type: `table<string, table<string, Condition[]>>`
+    
+    A nested table structure defining filetype modification rules:
+    - First level: Regex patterns matching the original filetype
+    - Second level: New filetype names
+    - Third level: Array of conditions (all must pass)
+    
+    Example: >lua
+        rules = {
+            ["^python$"] = {
+                ["python.django"] = {
+                    { type = "match_in_parents", pattern = [[manage\.py$]] },
+                },
+            },
+        }
+<
+
+==============================================================================
+6. Built-in Conditions                               *ftmodify-conditions*
+
+ftmodify provides several built-in condition types:
+
+                                              *ftmodify-match_in_parents*
+match_in_parents~
+    Searches for a file matching the pattern in the current directory and all
+    parent directories up to the filesystem root.
+    
+    Parameters:
+        pattern (string): Vim regex pattern to match against filenames
+    
+    Returns:
+        boolean: true if a matching file is found
+    
+    Example: >lua
+        { type = "match_in_parents", pattern = [[^Chart\.ya?ml$]] }
+<
+
+                                                *ftmodify-match_in_path*
+match_in_path~
+    Checks if the current buffer's full file path matches the pattern.
+    
+    Parameters:
+        pattern (string): Vim regex pattern to match against the file path
+    
+    Returns:
+        boolean: true if the path matches
+    
+    Example: >lua
+        { type = "match_in_path", pattern = [[values.*\.ya?ml$]] }
+<
+
+                                          *ftmodify-lacks_match_in_path*
+lacks_match_in_path~
+    Inverse of match_in_path. Returns true if the path does NOT match the
+    pattern.
+    
+    Parameters:
+        pattern (string): Vim regex pattern to check against the file path
+    
+    Returns:
+        boolean: true if the path does NOT match
+    
+    Example: >lua
+        { type = "lacks_match_in_path", pattern = [[files/]] }
+<
+
+                                                    *ftmodify-shebang*
+shebang~
+    Checks if the first line of the current buffer matches the pattern.
+    Useful for detecting script types based on shebang lines.
+    
+    Parameters:
+        pattern (string): Vim regex pattern to match against the first line
+    
+    Returns:
+        boolean: true if the first line matches
+    
+    Example: >lua
+        { type = "shebang", pattern = [[^#!/bin/bash]] }
+<
+
+==============================================================================
+7. Creating Custom Conditions                *ftmodify-custom-conditions*
+
+Custom conditions are functions that return a boolean value. They can
+optionally accept a pattern parameter for regex matching.
+
+Signature: >lua
+    function(pattern?: string): boolean
+<
+
+Examples: >lua
+    require("ftmodify").setup({
+        conditions = {
+            -- Simple condition (no pattern)
+            ["has_package_json"] = function()
+                local current_dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
+                local package_json = current_dir .. "/package.json"
+                return vim.fn.filereadable(package_json) == 1
+            end,
+            
+            -- Condition with pattern parameter
+            ["line_count_exceeds"] = function(pattern)
+                local line_count = vim.api.nvim_buf_line_count(0)
+                local threshold = tonumber(pattern)
+                return threshold and line_count > threshold
+            end,
+            
+            -- Check buffer variable
+            ["has_buffer_var"] = function(pattern)
+                return vim.b[pattern] ~= nil
+            end,
+        },
+    })
+<
+
+Condition functions have access to all Neovim APIs, including:
+- |vim.api| - Neovim API functions
+- |vim.fn| - Vimscript functions
+- |vim.fs| - Filesystem utilities
+- |vim.bo| - Buffer options
+- Current buffer: use buffer number 0
+
+==============================================================================
+8. Creating Custom Rules                          *ftmodify-custom-rules*
+
+Rules map original filetypes (detected by Neovim) to new filetypes based on
+conditions.
+
+Structure: >lua
+    rules = {
+        ["<filetype_pattern>"] = {
+            ["<new_filetype>"] = {
+                { type = "<condition_name>", pattern = "<optional_pattern>" },
+                -- All conditions must pass (AND logic)
+            },
+        },
+    }
+<
+
+The filetype pattern is a Vim regex pattern that matches against the
+already-detected filetype. It's automatically prefixed with `\v` (very magic
+mode).
+
+Examples: >lua
+    require("ftmodify").setup({
+        rules = {
+            -- Match exact filetype
+            ["^javascript$"] = {
+                ["javascript.react"] = {
+                    { type = "match_in_path", pattern = [[\.jsx$]] },
+                },
+            },
+            
+            -- Match multiple filetypes with alternation
+            ["^(yaml|yml)$"] = {
+                ["helm"] = {
+                    { type = "match_in_parents", pattern = [[^Chart\.ya?ml$]] },
+                },
+            },
+            
+            -- Multiple new filetypes with different conditions
+            ["^python$"] = {
+                ["python.django"] = {
+                    { type = "match_in_parents", pattern = [[manage\.py$]] },
+                },
+                ["python.flask"] = {
+                    { type = "match_in_parents", pattern = [[wsgi\.py$]] },
+                    { type = "match_in_path", pattern = [[app\.py$]] },
+                },
+            },
+            
+            -- Combine multiple conditions (all must pass)
+            ["^sh$"] = {
+                ["bash"] = {
+                    { type = "shebang", pattern = [[^#!/bin/bash]] },
+                },
+                ["zsh"] = {
+                    { type = "shebang", pattern = [[^#!/bin/zsh]] },
+                },
+            },
+        },
+    })
+<
+
+Evaluation order:
+1. Plugin checks if current filetype matches any rule pattern
+2. For matching rules, it evaluates each new filetype's conditions
+3. First new filetype with all conditions passing is applied
+4. If no conditions pass, original filetype is kept
+
+==============================================================================
+9. API Reference                                            *ftmodify-api*
+
+                                                     *ftmodify.setup()*
+setup({opts})
+    Initialize the plugin with configuration.
+    
+    Parameters: ~
+        {opts} (table|nil) Configuration table with `conditions` and `rules`
+        keys. See |ftmodify-configuration|.
+    
+    Usage: ~
+        >lua
+        require("ftmodify").setup({
+            conditions = { ... },
+            rules = { ... },
+        })
+<
+
+                                          *ftmodify.register_conditions()*
+register_conditions({conditions})
+    Register custom conditions.
+    
+    Parameters: ~
+        {conditions} (table<string, function>) Table of condition functions
+    
+    Usage: ~
+        >lua
+        local ftmodify = require("ftmodify")
+        ftmodify.register_conditions({
+            ["my_condition"] = function(pattern)
+                return true
+            end,
+        })
+<
+
+                                               *ftmodify.register_rules()*
+register_rules({rules})
+    Register filetype modification rules.
+    
+    Parameters: ~
+        {rules} (table) Nested table of rules. See |ftmodify-config-rules|.
+    
+    Usage: ~
+        >lua
+        local ftmodify = require("ftmodify")
+        ftmodify.register_rules({
+            ["^python$"] = {
+                ["python.django"] = { ... },
+            },
+        })
+<
+
+                                            *ftmodify.modify_filetype()*
+modify_filetype()
+    Evaluate rules and modify the current buffer's filetype if conditions
+    match. This is called automatically via the FileType autocmd.
+    
+    You typically don't need to call this manually.
+
+==============================================================================
+10. Examples                                            *ftmodify-examples*
+
+Example 1: Helm Chart Detection ~
+>lua
+    require("ftmodify").setup({
+        rules = {
+            ["^(ya?ml|tpl|gotmpl)$"] = {
+                ["helm"] = {
+                    { type = "match_in_parents", pattern = [[^Chart\.ya?ml$]] },
+                    { type = "match_in_parents", pattern = [[^values.*\.ya?ml$]] },
+                    { type = "lacks_match_in_path", pattern = [[values.*\.ya?ml$]] },
+                },
+            },
+            ["^ya?ml$"] = {
+                ["yaml.helm-values"] = {
+                    { type = "match_in_parents", pattern = [[^Chart\.ya?ml$]] },
+                    { type = "match_in_path", pattern = [[values.*\.ya?ml$]] },
+                },
+            },
+        },
+    })
+<
+
+Example 2: Ansible Playbook Detection ~
+>lua
+    require("ftmodify").setup({
+        rules = {
+            ["^yaml$"] = {
+                ["yaml.ansible"] = {
+                    { type = "match_in_parents", pattern = [[ansible\.cfg$]] },
+                    { type = "lacks_match_in_path", pattern = [[files/]] },
+                },
+            },
+        },
+    })
+<
+
+Example 3: Django Project Detection ~
+>lua
+    require("ftmodify").setup({
+        rules = {
+            ["^python$"] = {
+                ["python.django"] = {
+                    { type = "match_in_parents", pattern = [[manage\.py$]] },
+                },
+            },
+        },
+    })
+<
+
+Example 4: Shell Script Type Detection ~
+>lua
+    require("ftmodify").setup({
+        rules = {
+            ["^sh$"] = {
+                ["bash"] = {
+                    { type = "shebang", pattern = [[^#!/bin/bash]] },
+                },
+                ["zsh"] = {
+                    { type = "shebang", pattern = [[^#!/bin/zsh]] },
+                },
+            },
+        },
+    })
+<
+
+Example 5: Custom Condition for Node.js Projects ~
+>lua
+    require("ftmodify").setup({
+        conditions = {
+            ["is_node_project"] = function()
+                local current_dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
+                while current_dir do
+                    local package_json = current_dir .. "/package.json"
+                    if vim.fn.filereadable(package_json) == 1 then
+                        return true
+                    end
+                    local parent = vim.fs.dirname(current_dir)
+                    if parent == current_dir then break end
+                    current_dir = parent
+                end
+                return false
+            end,
+        },
+        rules = {
+            ["^javascript$"] = {
+                ["javascript.node"] = {
+                    { type = "is_node_project" },
+                },
+            },
+        },
+    })
+<
+
+Example 6: Combining Multiple Conditions ~
+>lua
+    require("ftmodify").setup({
+        conditions = {
+            ["has_tsconfig"] = function()
+                return vim.fn.filereadable("tsconfig.json") == 1
+            end,
+        },
+        rules = {
+            ["^typescript$"] = {
+                ["typescript.react"] = {
+                    { type = "match_in_path", pattern = [[\.tsx$]] },
+                    { type = "has_tsconfig" },
+                },
+            },
+        },
+    })
+<
+
+==============================================================================
+11. License                                              *ftmodify-license*
+
+AGPLv3 License
+
+==============================================================================
+vim:tw=78:ts=8:ft=help:norl:
