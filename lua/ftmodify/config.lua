@@ -1,5 +1,5 @@
 return {
-    conditions_map = {
+    conditions = {
         ["match_in_parents"] = function(pattern)
             local current_dir = vim.fs.dirname(vim.api.nvim_buf_get_name(0))
 
@@ -36,7 +36,7 @@ return {
             return vim.fn.match(first_line, pattern) ~= -1
         end,
     },
-    rules_map = {
+    rules = {
         ["^(ya?ml|tpl|gotmpl)$"] = {
             ["helm"] = {
                 { type = "match_in_parents",    pattern = [[^Chart\.ya?ml$]] },
